@@ -75,6 +75,13 @@ typedef struct Jogador {
     float tempoFrame;
     bool movendo;
     Direcao direcaoAtual;
+
+    // Controles individuais
+    KeyboardKey keyUp;
+    KeyboardKey keyDown;
+    KeyboardKey keyLeft;
+    KeyboardKey keyRight;
+    KeyboardKey keyBomb;
 } Jogador;
 
 typedef struct MapaJogo {
@@ -151,6 +158,18 @@ bool ChecarImpactoJogador(Jogador* j, int gridX, int gridY) {
     return CheckCollisionRecs(rectJogador, rectExplosao);
 }
 
+void AplicarDanoBomba(Jogador* alvo, Bomba* b) {
+    if (!alvo->vivo) return;
+    int bx = b->pos.x / TAMANHO_BLOCO;
+    int by = b->pos.y / TAMANHO_BLOCO;
+
+    if (ChecarImpactoJogador(alvo, bx, by)) alvo->vivo = false;
+    for (int r = 1; r <= b->expDireita; r++) if (ChecarImpactoJogador(alvo, bx + r, by)) alvo->vivo = false;
+    for (int r = 1; r <= b->expEsquerda; r++) if (ChecarImpactoJogador(alvo, bx - r, by)) alvo->vivo = false;
+    for (int r = 1; r <= b->expBaixo; r++) if (ChecarImpactoJogador(alvo, bx, by + r)) alvo->vivo = false;
+    for (int r = 1; r <= b->expCima; r++) if (ChecarImpactoJogador(alvo, bx, by - r)) alvo->vivo = false;
+}
+
 void DesenharBlocoExplosao(int gridX, int gridY) {
     DrawRectangle(gridX * TAMANHO_BLOCO, gridY * TAMANHO_BLOCO, TAMANHO_BLOCO, TAMANHO_BLOCO, ORANGE);
     DrawRectangle(gridX * TAMANHO_BLOCO + 5, gridY * TAMANHO_BLOCO + 5, TAMANHO_BLOCO - 10, TAMANHO_BLOCO - 10, YELLOW);
@@ -182,8 +201,10 @@ void DesenharJogador(Jogador* j, Texture2D texBaixo, Texture2D texCima, Texture2
         case DIRECAO_DIREITA:  texturaAtual = texDireita; break;
     }
 
+    // Se a textura recebida não for válida, desenha apenas um retângulo colorido.
     if (texturaAtual.id == 0) {
-        DrawRectangle(j->pos.x, j->pos.y, TAMANHO_JOGADOR, TAMANHO_JOGADOR, BLUE);
+        Color cor = (j->keyBomb == KEY_SPACE) ? BLUE : RED;
+        DrawRectangle(j->pos.x, j->pos.y, TAMANHO_JOGADOR, TAMANHO_JOGADOR, cor);
         return;
     }
 
@@ -197,7 +218,6 @@ void DesenharJogador(Jogador* j, Texture2D texBaixo, Texture2D texCima, Texture2
     DrawTexturePro(texturaAtual, sourceRec, destRec, origin, 0.0f, WHITE);
 }
 
-// Função para desenhar o mapa utilizando DrawTexturePro diretamente
 void DesenharMapa(MapaJogo* mapa, Texture2D texParede, Texture2D texDestrutivel) {
     for (int r = 0; r < mapa->linhas; r++) {
         for (int c = 0; c < mapa->colunas; c++) {
@@ -252,10 +272,14 @@ MapaJogo* CriarMapa(int linhas, int colunas) {
     mapa->matriz[1][2] = BLOCO_VAZIO;
     mapa->matriz[2][1] = BLOCO_VAZIO;
 
+    mapa->matriz[linhas - 2][colunas - 2] = BLOCO_VAZIO;
+    mapa->matriz[linhas - 2][colunas - 3] = BLOCO_VAZIO;
+    mapa->matriz[linhas - 3][colunas - 2] = BLOCO_VAZIO;
+
     return mapa;
 }
 
-Jogador* CriarJogador(const char* nomeEntrada, float startX, float startY) {
+Jogador* CriarJogador(const char* nomeEntrada, float startX, float startY, KeyboardKey up, KeyboardKey down, KeyboardKey left, KeyboardKey right, KeyboardKey bomb) {
     Jogador* j = (Jogador*) malloc(sizeof(Jogador));
     j->pos.x = startX;
     j->pos.y = startY;
@@ -267,7 +291,13 @@ Jogador* CriarJogador(const char* nomeEntrada, float startX, float startY) {
     j->movendo = false;
     j->direcaoAtual = DIRECAO_BAIXO;
 
-    if (strcmp(nomeEntrada, "") == 0) strcpy(j->nome, "Jogador 1");
+    j->keyUp = up;
+    j->keyDown = down;
+    j->keyLeft = left;
+    j->keyRight = right;
+    j->keyBomb = bomb;
+
+    if (strcmp(nomeEntrada, "") == 0) strcpy(j->nome, "Jogador");
     else strcpy(j->nome, nomeEntrada);
 
     for (int i = 0; i < MAX_BOMBAS; i++) {
@@ -311,204 +341,192 @@ int main(void) {
     bool em_espera = true;
     float tempo_espera = 5.0f;
 
-    InitWindow(larguraTela, alturaTela, "Detonatrix - Engine 2D");
+    InitWindow(larguraTela, alturaTela, "Detonatrix - 2 Jogadores");
     InitAudioDevice();
     SetTargetFPS(60);
 
-    // Carregamento de Texturas do Jogador e Bomba
     Texture2D texturaBomba = LoadTexture(CAMINHO_SPRITE_BOMBA);
     Texture2D texJogadorBaixo = LoadTexture(CAMINHO_SPRITE_JOGADOR_BAIXO);
     Texture2D texJogadorCima = LoadTexture(CAMINHO_SPRITE_JOGADOR_CIMA);
     Texture2D texJogadorEsquerda = LoadTexture(CAMINHO_SPRITE_JOGADOR_ESQUERDA);
     Texture2D texJogadorDireita = LoadTexture(CAMINHO_SPRITE_JOGADOR_DIREITA);
 
-    // Carregamento de Texturas dos Blocos
     Texture2D texParede = LoadTexture(CAMINHO_SPRITE_PAREDE);
     Texture2D texDestrutivel = LoadTexture(CAMINHO_SPRITE_DESTRUTIVEL);
 
-    // Carregamento de Sons
     Sound somExplosao = LoadSound(CAMINHO_SOM_EXPLOSAO);
     Sound somDerrota = LoadSound(CAMINHO_SOM_DERROTA);
     Music somMusica = LoadMusicStream(CAMINHO_SOM_DE_FUNDO);
 
     EstadoJogo estado = ESTADO_JOGANDO;
     MapaJogo* mapa = CriarMapa(LINHAS_MAPA, COLUNAS_MAPA);
-    Jogador* jogador = CriarJogador("Detonador", TAMANHO_BLOCO + 5, TAMANHO_BLOCO + 5);
+    
+    Jogador* jogadores[2];
+    jogadores[0] = CriarJogador("Jogador 1", TAMANHO_BLOCO + 5, TAMANHO_BLOCO + 5, KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE);
+    jogadores[1] = CriarJogador("Jogador 2", (COLUNAS_MAPA - 2) * TAMANHO_BLOCO + 5, (LINHAS_MAPA - 2) * TAMANHO_BLOCO + 5, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER);
 
     PlayMusicStream(somMusica);
-while (!WindowShouldClose()) {
-    float deltaTime = GetFrameTime();
-    UpdateMusicStream(somMusica);
 
-    // 1. Atualização da Contagem Regressiva (espera inicial)
-    if (em_espera) {
-        tempo_espera -= deltaTime;
-        if (tempo_espera <= 0.0f) {
-            em_espera = false;
-        }
-    }
+    while (!WindowShouldClose()) {
+        float deltaTime = GetFrameTime();
+        UpdateMusicStream(somMusica);
 
-    // 2. Controle de Pausa (Tecla Q)
-    if (IsKeyPressed(KEY_Q) && !em_espera && estado == ESTADO_JOGANDO) {
-        pausado = !pausado;
-    }
-
-    // Controle da Música conforme estado de Pausa
-    if (estado == ESTADO_JOGANDO && !pausado) {
-        ResumeMusicStream(somMusica);
-    } else {
-        PauseMusicStream(somMusica);
-    }
-
-    // 3. Atualização da Lógica do Jogo (Somente se ativo, não pausado e fora do tempo de espera)
-    if (!pausado && !em_espera && estado == ESTADO_JOGANDO && jogador->vivo) {
-        
-        // --- MOVIMENTAÇÃO DO JOGADOR ---
-        float proximoX = jogador->pos.x;
-        float proximoY = jogador->pos.y;
-        jogador->movendo = false;
-
-        if (IsKeyDown(KEY_RIGHT)) { 
-            proximoX += jogador->velocidade; 
-            jogador->direcaoAtual = DIRECAO_DIREITA;
-            jogador->movendo = true;
-        }
-        else if (IsKeyDown(KEY_LEFT)) { 
-            proximoX -= jogador->velocidade; 
-            jogador->direcaoAtual = DIRECAO_ESQUERDA;
-            jogador->movendo = true;
-        }
-        if (!ChecarColisao(mapa, proximoX, jogador->pos.y)) jogador->pos.x = proximoX;
-
-        if (IsKeyDown(KEY_UP)) { 
-            proximoY -= jogador->velocidade; 
-            jogador->direcaoAtual = DIRECAO_CIMA;
-            jogador->movendo = true;
-        }
-        else if (IsKeyDown(KEY_DOWN)) { 
-            proximoY += jogador->velocidade; 
-            jogador->direcaoAtual = DIRECAO_BAIXO;
-            jogador->movendo = true;
-        }
-        if (!ChecarColisao(mapa, jogador->pos.x, proximoY)) jogador->pos.y = proximoY;
-
-        // Animação do jogador
-        if (jogador->movendo) {
-            jogador->tempoFrame += deltaTime;
-            if (jogador->tempoFrame >= 0.12f) {
-                jogador->tempoFrame = 0.0f;
-                jogador->frameAtual = (jogador->frameAtual + 1) % FRAMES_JOGADOR;
+        if (em_espera) {
+            tempo_espera -= deltaTime;
+            if (tempo_espera <= 0.0f) {
+                em_espera = false;
             }
+        }
+
+        if (IsKeyPressed(KEY_Q) && !em_espera && estado == ESTADO_JOGANDO) {
+            pausado = !pausado;
+        }
+
+        if (estado == ESTADO_JOGANDO && !pausado) {
+            ResumeMusicStream(somMusica);
         } else {
-            jogador->frameAtual = 0;
+            PauseMusicStream(somMusica);
         }
 
-        // Plantar Bomba
-        if (IsKeyPressed(KEY_SPACE)) {
-            PlantarBomba(jogador);
-        }
+        if (!pausado && !em_espera && estado == ESTADO_JOGANDO) {
+            for (int k = 0; k < 2; k++) {
+                Jogador* j = jogadores[k];
+                if (!j->vivo) continue;
 
-        // --- ATUALIZAÇÃO DAS BOMBAS E EXPLOSÕES ---
-        for (int i = 0; i < jogador->maxBombas; i++) {
-            if (jogador->bombas[i].ativa) {
-                if (!jogador->bombas[i].explodindo) {
-                    jogador->bombas[i].temporizador -= deltaTime;
+                float proximoX = j->pos.x;
+                float proximoY = j->pos.y;
+                j->movendo = false;
 
-                    jogador->bombas[i].tempoFrame += deltaTime;
-                    if (jogador->bombas[i].tempoFrame >= 0.15f) {
-                        jogador->bombas[i].tempoFrame = 0.0f;
-                        jogador->bombas[i].frameAtual = (jogador->bombas[i].frameAtual + 1) % FRAMES_BOMBA;
-                    }
+                if (IsKeyDown(j->keyRight)) { proximoX += j->velocidade; j->direcaoAtual = DIRECAO_DIREITA; j->movendo = true; }
+                else if (IsKeyDown(j->keyLeft)) { proximoX -= j->velocidade; j->direcaoAtual = DIRECAO_ESQUERDA; j->movendo = true; }
+                if (!ChecarColisao(mapa, proximoX, j->pos.y)) j->pos.x = proximoX;
 
-                    if (jogador->bombas[i].temporizador <= 0) {
-                        jogador->bombas[i].explodindo = true;
-                        jogador->bombas[i].tempoExplosao = 0.4f;
-                        ProcessarExplosao(mapa, &jogador->bombas[i]);
-                        PlaySound(somExplosao);
+                if (IsKeyDown(j->keyUp)) { proximoY -= j->velocidade; j->direcaoAtual = DIRECAO_CIMA; j->movendo = true; }
+                else if (IsKeyDown(j->keyDown)) { proximoY += j->velocidade; j->direcaoAtual = DIRECAO_BAIXO; j->movendo = true; }
+                if (!ChecarColisao(mapa, j->pos.x, proximoY)) j->pos.y = proximoY;
+
+                if (j->movendo) {
+                    j->tempoFrame += deltaTime;
+                    if (j->tempoFrame >= 0.12f) {
+                        j->tempoFrame = 0.0f;
+                        j->frameAtual = (j->frameAtual + 1) % FRAMES_JOGADOR;
                     }
                 } else {
-                    jogador->bombas[i].tempoExplosao -= deltaTime;
+                    j->frameAtual = 0;
+                }
 
-                    int bx = jogador->bombas[i].pos.x / TAMANHO_BLOCO;
-                    int by = jogador->bombas[i].pos.y / TAMANHO_BLOCO;
+                if (IsKeyPressed(j->keyBomb)) {
+                    PlantarBomba(j);
+                }
 
-                    // Checa colisão da explosão com o jogador
-                    if (ChecarImpactoJogador(jogador, bx, by)) jogador->vivo = false;
-                    for (int r = 1; r <= jogador->bombas[i].expDireita; r++) if (ChecarImpactoJogador(jogador, bx + r, by)) jogador->vivo = false;
-                    for (int r = 1; r <= jogador->bombas[i].expEsquerda; r++) if (ChecarImpactoJogador(jogador, bx - r, by)) jogador->vivo = false;
-                    for (int r = 1; r <= jogador->bombas[i].expBaixo; r++) if (ChecarImpactoJogador(jogador, bx, by + r)) jogador->vivo = false;
-                    for (int r = 1; r <= jogador->bombas[i].expCima; r++) if (ChecarImpactoJogador(jogador, bx, by - r)) jogador->vivo = false;
+                for (int i = 0; i < j->maxBombas; i++) {
+                    if (j->bombas[i].ativa) {
+                        if (!j->bombas[i].explodindo) {
+                            j->bombas[i].temporizador -= deltaTime;
+                            j->bombas[i].tempoFrame += deltaTime;
+                            
+                            if (j->bombas[i].tempoFrame >= 0.15f) {
+                                j->bombas[i].tempoFrame = 0.0f;
+                                j->bombas[i].frameAtual = (j->bombas[i].frameAtual + 1) % FRAMES_BOMBA;
+                            }
 
-                    if (jogador->bombas[i].tempoExplosao <= 0) {
-                        LimparBlocosDestruidos(mapa, &jogador->bombas[i]);
-                        jogador->bombas[i].ativa = false;
-                        jogador->bombas[i].explodindo = false;
+                            if (j->bombas[i].temporizador <= 0) {
+                                j->bombas[i].explodindo = true;
+                                j->bombas[i].tempoExplosao = 0.4f;
+                                ProcessarExplosao(mapa, &j->bombas[i]);
+                                PlaySound(somExplosao);
+                            }
+                        } else {
+                            j->bombas[i].tempoExplosao -= deltaTime;
+
+                            AplicarDanoBomba(jogadores[0], &j->bombas[i]);
+                            AplicarDanoBomba(jogadores[1], &j->bombas[i]);
+
+                            if (j->bombas[i].tempoExplosao <= 0) {
+                                LimparBlocosDestruidos(mapa, &j->bombas[i]);
+                                j->bombas[i].ativa = false;
+                                j->bombas[i].explodindo = false;
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        if (!jogador->vivo) {
-            estado = ESTADO_FIM_DE_JOGO;
-            PlaySound(somDerrota);
-        }
-    }
-
-    // --- RENDERIZAÇÃO (DRAWING) ---
-    BeginDrawing();
-    ClearBackground(RAYWHITE);
-
-    if (estado == ESTADO_JOGANDO || estado == ESTADO_FIM_DE_JOGO) {
-        DesenharMapa(mapa, texParede, texDestrutivel);
-
-        for (int i = 0; i < jogador->maxBombas; i++) {
-            if (jogador->bombas[i].ativa) {
-                if (!jogador->bombas[i].explodindo) {
-                    DesenharBombaAnimada(&jogador->bombas[i], texturaBomba);
-                } else {
-                    int bx = jogador->bombas[i].pos.x / TAMANHO_BLOCO;
-                    int by = jogador->bombas[i].pos.y / TAMANHO_BLOCO;
-
-                    DesenharBlocoExplosao(bx, by);
-                    for (int r = 1; r <= jogador->bombas[i].expDireita; r++) DesenharBlocoExplosao(bx + r, by);
-                    for (int r = 1; r <= jogador->bombas[i].expEsquerda; r++) DesenharBlocoExplosao(bx - r, by);
-                    for (int r = 1; r <= jogador->bombas[i].expBaixo; r++)     DesenharBlocoExplosao(bx, by + r);
-                    for (int r = 1; r <= jogador->bombas[i].expCima; r++)      DesenharBlocoExplosao(bx, by - r);
-                }
+            if (!jogadores[0]->vivo || !jogadores[1]->vivo) {
+                estado = ESTADO_FIM_DE_JOGO;
+                PlaySound(somDerrota);
             }
         }
 
-        if (jogador->vivo) {
-            DesenharJogador(jogador, texJogadorBaixo, texJogadorCima, texJogadorEsquerda, texJogadorDireita);
+        BeginDrawing();
+        ClearBackground(RAYWHITE);
+
+        if (estado == ESTADO_JOGANDO || estado == ESTADO_FIM_DE_JOGO) {
+            DesenharMapa(mapa, texParede, texDestrutivel);
+
+            for (int k = 0; k < 2; k++) {
+                for (int i = 0; i < jogadores[k]->maxBombas; i++) {
+                    if (jogadores[k]->bombas[i].ativa) {
+                        if (!jogadores[k]->bombas[i].explodindo) {
+                            DesenharBombaAnimada(&jogadores[k]->bombas[i], texturaBomba);
+                        } else {
+                            int bx = jogadores[k]->bombas[i].pos.x / TAMANHO_BLOCO;
+                            int by = jogadores[k]->bombas[i].pos.y / TAMANHO_BLOCO;
+
+                            DesenharBlocoExplosao(bx, by);
+                            for (int r = 1; r <= jogadores[k]->bombas[i].expDireita; r++) DesenharBlocoExplosao(bx + r, by);
+                            for (int r = 1; r <= jogadores[k]->bombas[i].expEsquerda; r++) DesenharBlocoExplosao(bx - r, by);
+                            for (int r = 1; r <= jogadores[k]->bombas[i].expBaixo; r++)    DesenharBlocoExplosao(bx, by + r);
+                            for (int r = 1; r <= jogadores[k]->bombas[i].expCima; r++)      DesenharBlocoExplosao(bx, by - r);
+                        }
+                    }
+                }
+            }
+
+            for (int k = 0; k < 2; k++) {
+                if (jogadores[k]->vivo) {
+                    if (k == 0) {
+                        // Jogador 1 recebe as texturas normais
+                        DesenharJogador(jogadores[k], texJogadorBaixo, texJogadorCima, texJogadorEsquerda, texJogadorDireita);
+                    } else {
+                        // Jogador 2 recebe textura id=0 (struct vazia), forçando-o a ser desenhado como um retângulo sólido vermelho
+                        Texture2D texVazia = { 0 };
+                        DesenharJogador(jogadores[k], texVazia, texVazia, texVazia, texVazia);
+                    }
+                }
+            }
+
+            char textoHUD[128];
+            snprintf(textoHUD, sizeof(textoHUD), "J1 (WASD+Espaco) | J2 (Setas+Enter)");
+            DrawRectangle(0, LINHAS_MAPA * TAMANHO_BLOCO, larguraTela, 40, BLACK);
+            DrawText(textoHUD, 10, LINHAS_MAPA * TAMANHO_BLOCO + 12, 16, WHITE);
+            DrawText("Pressione Q para pausar", larguraTela - 220, LINHAS_MAPA * TAMANHO_BLOCO + 12, 16, WHITE);
         }
 
-        // HUD
-        char textoHUD[64];
-        snprintf(textoHUD, sizeof(textoHUD), "Jogador: %s", jogador->nome);
-        DrawRectangle(0, LINHAS_MAPA * TAMANHO_BLOCO, larguraTela, 40, BLACK);
-        DrawText(textoHUD, 10, LINHAS_MAPA * TAMANHO_BLOCO + 12, 16, WHITE);
-        DrawText("Pressione Q para pausar", larguraTela - 220, LINHAS_MAPA * TAMANHO_BLOCO + 12, 16, WHITE);
-    }
+        if (estado == ESTADO_FIM_DE_JOGO) {
+            DrawRectangle(0, 0, larguraTela, alturaTela, Fade(BLACK, 0.6f));
+            
+            if (!jogadores[0]->vivo && !jogadores[1]->vivo) {
+                DrawText("EMPATE! AMBOS MORRERAM", larguraTela / 2 - 200, alturaTela / 2 - 35, 30, YELLOW);
+            } else if (jogadores[0]->vivo) {
+                DrawText("JOGADOR 1 VENCEU!", larguraTela / 2 - 160, alturaTela / 2 - 35, 30, BLUE);
+            } else {
+                DrawText("JOGADOR 2 VENCEU!", larguraTela / 2 - 160, alturaTela / 2 - 35, 30, RED);
+            }
+        }
 
-    if (estado == ESTADO_FIM_DE_JOGO) {
-        DrawRectangle(0, 0, larguraTela, alturaTela, Fade(RED, 0.4f));
-        DrawText("GAME OVER", larguraTela / 2 - 120, alturaTela / 2 - 35, 40, WHITE);
-    }
+        if (em_espera && estado == ESTADO_JOGANDO) {
+            int segundos = (int)tempo_espera + 1;
+            DrawText(TextFormat("%d", segundos), larguraTela / 2 - 10, alturaTela / 2 - 50, 70, YELLOW);
+        }
 
-    // Tela de Contagem Inicial
-    if (em_espera && estado == ESTADO_JOGANDO) {
-        int segundos = (int)tempo_espera + 1;
-        DrawText(TextFormat("%d", segundos), larguraTela / 2 - 10, alturaTela / 2 - 50, 70, YELLOW);
-    }
+        if (pausado && estado == ESTADO_JOGANDO) {
+            DrawRectangle(0, 0, larguraTela, alturaTela, Fade(BLACK, 0.5f));
+            DrawText("JOGO PAUSADO", larguraTela / 2 - 135, alturaTela / 2 - 35, 35, WHITE);
+        }
 
-    // Overlay de Pause
-    if (pausado && estado == ESTADO_JOGANDO) {
-        DrawRectangle(0, 0, larguraTela, alturaTela, Fade(BLACK, 0.5f));
-        DrawText("JOGO PAUSADO", larguraTela / 2 - 135, alturaTela / 2 - 35, 35, WHITE);
+        EndDrawing();
     }
-
-    EndDrawing();
-}
 
     UnloadTexture(texturaBomba);
     UnloadTexture(texJogadorBaixo);
@@ -522,7 +540,8 @@ while (!WindowShouldClose()) {
     UnloadSound(somDerrota);
     CloseAudioDevice();
 
-    free(jogador);
+    free(jogadores[0]);
+    free(jogadores[1]);
     LiberarMapa(mapa);
     CloseWindow();
 
